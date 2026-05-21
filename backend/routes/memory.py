@@ -6,6 +6,7 @@ from pydantic import BaseModel
 from database.connection import get_db
 from models.memory import Memory
 from services.embedder import delete_embedding
+from services.claude_engine import generate_ai_clusters
 
 router = APIRouter(prefix="/memories", tags=["memories"])
 
@@ -18,7 +19,6 @@ class MemoryUpdate(BaseModel):
     tags: Optional[list] = None
     memory_type: Optional[str] = None
     summary: Optional[str] = None
-    notes: Optional[str] = None
 
 
 # ─────────────────────────────────────────
@@ -31,25 +31,15 @@ def list_memories(
     limit: int = 20,
     memory_type: Optional[str] = None,
     source_type: Optional[str] = None,
-    importance: Optional[str] = None,
     db: Session = Depends(get_db)
 ):
-    """
-    Returns paginated list of all memories.
-    Supports filtering by type, source, importance.
-    """
     offset = (page - 1) * limit
-
     q = db.query(Memory).filter(Memory.is_archived == False)
 
     if memory_type:
         q = q.filter(Memory.memory_type == memory_type)
     if source_type:
         q = q.filter(Memory.source_type == source_type)
-    if importance:
-        q = q.filter(
-            Memory.source_metadata["importance"].astext == importance
-        )
 
     total = q.count()
     memories = q.order_by(
@@ -67,20 +57,19 @@ def list_memories(
 
 
 # ─────────────────────────────────────────
-# GET SINGLE MEMORY
+# STATS
 # ─────────────────────────────────────────
 
 @router.get("/stats")
 def get_stats(db: Session = Depends(get_db)):
-    """
-    Returns counts and statistics about stored memories.
-    Used by the dashboard.
-    """
     total = db.query(Memory).filter(
         Memory.is_archived == False
     ).count()
 
-    # Count by memory type
+    archived = db.query(Memory).filter(
+        Memory.is_archived == True
+    ).count()
+
     by_type = db.query(
         Memory.memory_type,
         func.count(Memory.id).label("count")
@@ -88,7 +77,6 @@ def get_stats(db: Session = Depends(get_db)):
         Memory.is_archived == False
     ).group_by(Memory.memory_type).all()
 
-    # Count by source type
     by_source = db.query(
         Memory.source_type,
         func.count(Memory.id).label("count")
@@ -98,63 +86,80 @@ def get_stats(db: Session = Depends(get_db)):
 
     return {
         "total_memories": total,
+        "archived_memories": archived,
         "by_type": {row.memory_type: row.count for row in by_type},
-        "by_source": {row.source_type: row.count for row in by_source},
+        "by_source": {row.source_type: row.count for row in by_source}
     }
 
 
 # ─────────────────────────────────────────
-# MEMORY CLUSTERS
+# AI CLUSTERS
 # ─────────────────────────────────────────
 
 @router.get("/clusters")
 def get_clusters(db: Session = Depends(get_db)):
     """
-    Groups memories into life clusters.
-    Finance, Health, Career, People, Personal.
+    Uses Groq AI to intelligently group memories
+    into meaningful life clusters based on content.
     """
-    clusters = {
-        "Finance": ["bill", "receipt", "spreadsheet"],
-        "Health": ["medical"],
-        "Career": ["resume", "document", "presentation", "code", "notebook"],
-        "Personal": ["note", "voice_note", "image"],
-        "Tasks": ["task"],
-        "Contacts": ["contact"]
-    }
+    memories = db.query(Memory).filter(
+        Memory.is_archived == False
+    ).order_by(Memory.upload_date.desc()).all()
 
+    if not memories:
+        return {}
+
+    # Build memory data for Groq
+    memory_data = []
+    memory_map = {}
+
+    for m in memories:
+        data = {
+            "id": str(m.id),
+            "memory_type": m.memory_type or "note",
+            "summary": m.summary or "",
+            "tags": m.tags or [],
+            "context_date": str(m.context_date) if m.context_date else None,
+            "entities": m.entities or {}
+        }
+        memory_data.append(data)
+        memory_map[str(m.id)] = format_memory(m)
+
+    # Ask Groq to cluster
+    ai_clusters = generate_ai_clusters(memory_data)
+
+    # Attach full memory details to each cluster
     result = {}
-
-    for cluster_name, types in clusters.items():
-        memories = db.query(Memory).filter(
-            Memory.memory_type.in_(types),
-            Memory.is_archived == False
-        ).order_by(
-            Memory.upload_date.desc()
-        ).limit(5).all()
-
-        count = db.query(Memory).filter(
-            Memory.memory_type.in_(types),
-            Memory.is_archived == False
-        ).count()
-
+    for cluster_name, cluster_data in ai_clusters.items():
+        memory_ids = cluster_data.get("memory_ids", [])
+        full_memories = [
+            memory_map[mid]
+            for mid in memory_ids
+            if mid in memory_map
+        ]
         result[cluster_name] = {
-            "count": count,
-            "types": types,
-            "recent": [format_memory(m) for m in memories]
+            "description": cluster_data.get("description", ""),
+            "count": len(full_memories),
+            "memories": full_memories
         }
 
     return result
 
 
 # ─────────────────────────────────────────
-# GET ONE MEMORY
+# GET SINGLE MEMORY
 # ─────────────────────────────────────────
+
+@router.get("/stats/summary")
+def get_summary(db: Session = Depends(get_db)):
+    total = db.query(Memory).filter(
+        Memory.is_archived == False
+    ).count()
+    return {"total": total}
+
 
 @router.get("/{memory_id}")
 def get_memory(memory_id: str, db: Session = Depends(get_db)):
-    """
-    Returns full detail of a single memory.
-    """
     memory = db.query(Memory).filter(
         Memory.id == memory_id
     ).first()
@@ -183,10 +188,6 @@ def update_memory(
     update: MemoryUpdate,
     db: Session = Depends(get_db)
 ):
-    """
-    Update tags, type, or summary of a memory.
-    Useful for correcting wrong extractions.
-    """
     memory = db.query(Memory).filter(
         Memory.id == memory_id
     ).first()
@@ -212,54 +213,11 @@ def update_memory(
 
 
 # ─────────────────────────────────────────
-# DELETE MEMORY
-# ─────────────────────────────────────────
-
-@router.delete("/{memory_id}")
-def delete_memory(memory_id: str, db: Session = Depends(get_db)):
-    """
-    Deletes a memory from PostgreSQL and Qdrant.
-    Also deletes the file from disk.
-    """
-    memory = db.query(Memory).filter(
-        Memory.id == memory_id
-    ).first()
-
-    if not memory:
-        raise HTTPException(status_code=404, detail="Memory not found")
-
-    # Delete vector from Qdrant
-    if memory.embedding_id:
-        delete_embedding(memory.embedding_id)
-
-    # Delete file from disk
-    if memory.file_path:
-        from pathlib import Path
-        file = Path(memory.file_path)
-        if file.exists():
-            file.unlink()
-
-    # Delete from PostgreSQL
-    db.delete(memory)
-    db.commit()
-
-    return {
-        "status": "deleted",
-        "memory_id": memory_id
-    }
-
-
-# ─────────────────────────────────────────
 # ARCHIVE MEMORY
 # ─────────────────────────────────────────
 
 @router.patch("/{memory_id}/archive")
 def archive_memory(memory_id: str, db: Session = Depends(get_db)):
-    """
-    Archives a memory instead of deleting it.
-    Archived memories don't appear in search.
-    But can be retrieved if specifically requested.
-    """
     memory = db.query(Memory).filter(
         Memory.id == memory_id
     ).first()
@@ -277,14 +235,141 @@ def archive_memory(memory_id: str, db: Session = Depends(get_db)):
 
 
 # ─────────────────────────────────────────
+# RESTORE MEMORY
+# ─────────────────────────────────────────
+
+@router.patch("/{memory_id}/restore")
+def restore_memory(memory_id: str, db: Session = Depends(get_db)):
+    memory = db.query(Memory).filter(
+        Memory.id == memory_id
+    ).first()
+
+    if not memory:
+        raise HTTPException(status_code=404, detail="Memory not found")
+
+    if not memory.is_archived:
+        raise HTTPException(status_code=400, detail="Memory is not archived")
+
+    memory.is_archived = False
+    db.commit()
+
+    return {
+        "status": "restored",
+        "memory_id": memory_id
+    }
+
+
+# ─────────────────────────────────────────
+# DELETE MEMORY
+# ─────────────────────────────────────────
+
+@router.delete("/{memory_id}")
+def delete_memory(memory_id: str, db: Session = Depends(get_db)):
+    memory = db.query(Memory).filter(
+        Memory.id == memory_id
+    ).first()
+
+    if not memory:
+        raise HTTPException(status_code=404, detail="Memory not found")
+
+    if memory.embedding_id:
+        delete_embedding(memory.embedding_id)
+
+    if memory.file_path:
+        from pathlib import Path
+        file = Path(memory.file_path)
+        if file.exists():
+            file.unlink()
+
+    db.delete(memory)
+    db.commit()
+
+    return {
+        "status": "deleted",
+        "memory_id": memory_id
+    }
+
+
+# ─────────────────────────────────────────
+# RECYCLE BIN
+# ─────────────────────────────────────────
+
+@router.get("/bin/all")
+def get_recycle_bin(db: Session = Depends(get_db)):
+    memories = db.query(Memory).filter(
+        Memory.is_archived == True
+    ).order_by(Memory.upload_date.desc()).all()
+
+    return {
+        "total": len(memories),
+        "memories": [format_memory(m) for m in memories]
+    }
+
+
+@router.delete("/bin/empty")
+def empty_recycle_bin(db: Session = Depends(get_db)):
+    archived = db.query(Memory).filter(
+        Memory.is_archived == True
+    ).all()
+
+    count = len(archived)
+
+    for memory in archived:
+        if memory.embedding_id:
+            delete_embedding(memory.embedding_id)
+
+        if memory.file_path:
+            from pathlib import Path
+            file = Path(memory.file_path)
+            if file.exists():
+                file.unlink()
+
+        db.delete(memory)
+
+    db.commit()
+
+    return {
+        "status": "bin emptied",
+        "deleted_count": count
+    }
+
+
+@router.delete("/bin/{memory_id}")
+def delete_from_bin(memory_id: str, db: Session = Depends(get_db)):
+    memory = db.query(Memory).filter(
+        Memory.id == memory_id,
+        Memory.is_archived == True
+    ).first()
+
+    if not memory:
+        raise HTTPException(
+            status_code=404,
+            detail="Memory not found in recycle bin"
+        )
+
+    if memory.embedding_id:
+        delete_embedding(memory.embedding_id)
+
+    if memory.file_path:
+        from pathlib import Path
+        file = Path(memory.file_path)
+        if file.exists():
+            file.unlink()
+
+    db.delete(memory)
+    db.commit()
+
+    return {
+        "status": "permanently deleted",
+        "memory_id": memory_id
+    }
+
+
+# ─────────────────────────────────────────
 # HELPER
 # ─────────────────────────────────────────
 
 def format_memory(memory: Memory) -> dict:
-    """
-    Converts a Memory object to a clean dictionary.
-    Used by all endpoints.
-    """
     return {
         "memory_id": str(memory.id),
         "memory_type": memory.memory_type,
