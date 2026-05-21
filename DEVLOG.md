@@ -2,17 +2,24 @@
 
 ### What I built
 - Full project structure
-- PostgreSQL database with memories table
+- PostgreSQL jarvis database
+- memories table with full schema
 - FastAPI server running
 
-### One decision I made and why
-- Separated context_date from upload_date because
-  a March bill uploaded in May should be remembered
-  as March, not May
+### Key decision
+- Separated context_date from upload_date
+  because a March bill uploaded in May belongs
+  to March, not May. Most systems get this wrong.
 
-### One thing I learned
-- Alembic tracks database changes like Git tracks code
+### Research
+- Read MemGPT, RAG, and PIM papers
+- Identified the gap: no system handles
+  multi-format data + auto extraction +
+  decay ranking together
+- Coined: Personal Information Entropy
+- Wrote paper introduction and hypotheses
 
 ### One open question
-- How will Groq extract entities accurately from
-  messy real-world documents?
+- How accurately will Groq extract entities
+  from noisy real-world documents like
+  blurry bill screenshots?

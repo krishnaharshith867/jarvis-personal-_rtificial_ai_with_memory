@@ -10,6 +10,7 @@ class Memory(Base):
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     raw_content = Column(Text)
     extracted_text = Column(Text)
+    image_description = Column(Text, nullable=True)
     summary = Column(Text)
     memory_type = Column(String(50))
     source_type = Column(String(50))

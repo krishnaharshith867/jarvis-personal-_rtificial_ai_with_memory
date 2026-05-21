@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>JARVIS Upload Test</title>
+    <style>
+        body { font-family: Arial; padding: 40px; background: #111; color: #fff; }
+        input, button { padding: 10px; margin: 10px 0; display: block; }
+        button { background: #4CAF50; color: white; border: none; cursor: pointer; border-radius: 5px; }
+        #response { background: #222; padding: 20px; margin-top: 20px; border-radius: 5px; white-space: pre-wrap; }
+    </style>
+</head>
+<body>
+    <h1>JARVIS Upload Test</h1>
+    <input type="file" id="fileInput" />
+    <button onclick="uploadFile()">Upload to JARVIS</button>
+    <div id="response">Response will appear here...</div>
+
+    <script>
+        async function uploadFile() {
+            const fileInput = document.getElementById('fileInput');
+            const responseDiv = document.getElementById('response');
+
+            if (!fileInput.files[0]) {
+                responseDiv.textContent = 'Please select a file first';
+                return;
+            }
+
+            const formData = new FormData();
+            formData.append('file', fileInput.files[0]);
+
+            responseDiv.textContent = 'Uploading...';
+
+            try {
+                const response = await fetch('http://localhost:8000/upload/', {
+                    method: 'POST',
+                    body: formData
+                });
+
+                const data = await response.json();
+                responseDiv.textContent = JSON.stringify(data, null, 2);
+            } catch (error) {
+                responseDiv.textContent = 'Error: ' + error.message;
+            }
+        }
+    </script>
+</body>
+</html>
