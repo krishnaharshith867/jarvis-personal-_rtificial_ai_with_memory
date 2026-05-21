@@ -5,6 +5,7 @@ from routes.upload import router as upload_router
 from services.embedder import ensure_collection_exists
 from pathlib import Path
 from routes.search import router as search_router
+from routes.memory import router as memory_router
 
 app = FastAPI(
     title="JARVIS OS",
@@ -26,6 +27,7 @@ def startup_event():
 
 app.include_router(upload_router)
 app.include_router(search_router)
+app.include_router(memory_router)
 
 @app.get("/")
 def root():
