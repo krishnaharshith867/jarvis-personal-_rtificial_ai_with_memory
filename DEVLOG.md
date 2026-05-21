@@ -23,3 +23,24 @@
 - How accurately will Groq extract entities
   from noisy real-world documents like
   blurry bill screenshots?
+
+## Day 2 — 22 May 2025
+
+### What I built
+- File upload API supporting 30+ file types
+- Groq Vision for image description
+- Groq LLaMA for entity extraction
+- Qdrant vector embeddings for semantic search
+
+### Key decision
+- Store extracted text at upload time not query time
+  because search must be instant
+
+### What I learned
+- Tesseract needs separate installation from pytesseract
+- @ symbol in passwords breaks SQLAlchemy URLs
+- Qdrant needs Docker running before FastAPI starts
+
+### One open question
+- How do we search across both PostgreSQL and Qdrant
+  and combine results intelligently?
