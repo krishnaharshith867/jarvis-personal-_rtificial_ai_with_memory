@@ -1,0 +1,3 @@
+large language models are restrained by context size and not personalized to a particular user our jarvis personal os will organize and store all the files and messages and all about the user except private passwords and others and we can retrieve it automatically remainds and does other work which is a super cool stuff as it is organizing itself better
+
+THE ACTUAL PAPER :MEMGPT TOWARDS LLMS AS OPERATING SYSTEMS
