@@ -4,6 +4,7 @@ from fastapi.responses import HTMLResponse
 from routes.upload import router as upload_router
 from services.embedder import ensure_collection_exists
 from pathlib import Path
+from routes.search import router as search_router
 
 app = FastAPI(
     title="JARVIS OS",
@@ -24,6 +25,7 @@ def startup_event():
     ensure_collection_exists()
 
 app.include_router(upload_router)
+app.include_router(search_router)
 
 @app.get("/")
 def root():
@@ -51,4 +53,4 @@ def privacy():
 @app.get("/test", response_class=HTMLResponse)
 def test_page():
     html_path = Path(__file__).parent / "test_upload.html"
-    return html_path.read_text()
+    return html_path.read_text(encoding = "utf-8")

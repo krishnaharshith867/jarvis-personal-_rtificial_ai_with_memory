@@ -10,7 +10,7 @@ from models.memory import Memory
 from services.extractor import extract_text
 from services.claude_engine import extract_entities
 from datetime import date
-from services.embedder import embed_memory
+from services.embedder import embed_memory,embed_memory_chunked
 
 router = APIRouter(prefix="/upload", tags=["upload"])
 
@@ -128,27 +128,39 @@ async def upload_memory(
     db.commit()
     db.refresh(memory)
 
-    # Build text for embedding
-    # Combine summary + tags + extracted text for rich semantic search
-    embed_text = f"{entities_data.get('summary', '')} {' '.join(entities_data.get('auto_tags', []))} {extracted[:1000]}"
-
-    # Store vector in Qdrant
-    point_id = embed_memory(
-    memory_id=str(memory.id),
-    text=embed_text,
-    metadata={
-        "memory_type": entities_data.get("memory_type"),
-        "source_type": source_type,
-        "summary": entities_data.get("summary"),
-        "importance": entities_data.get("importance"),
-        "context_date": str(context_date) if context_date else None
-    }
-)
+    # Choose embedding strategy based on content length
+    if len(extracted) > 2000:
+    # Large document — chunk it
+        point_ids = embed_memory_chunked(
+        memory_id=str(memory.id),
+        text=extracted,
+        metadata={
+            "memory_type": entities_data.get("memory_type"),
+            "source_type": source_type,
+            "summary": entities_data.get("summary"),
+            "importance": entities_data.get("importance"),
+            "context_date": str(context_date) if context_date else None
+        }
+    )
+        point_id = point_ids[0] if point_ids else ""
+    else:
+        # Small document — single embedding
+        embed_text = f"{entities_data.get('summary', '')} {' '.join(entities_data.get('auto_tags', []))} {extracted}"
+        point_id = embed_memory(
+        memory_id=str(memory.id),
+        text=embed_text,
+        metadata={
+            "memory_type": entities_data.get("memory_type"),
+            "source_type": source_type,
+            "summary": entities_data.get("summary"),
+            "importance": entities_data.get("importance"),
+            "context_date": str(context_date) if context_date else None
+        }
+    )
 
     # Save Qdrant point ID back to PostgreSQL
     memory.embedding_id = point_id
     db.commit()
-
     # Step 5 — Return response
     return {
     "memory_id": str(memory.id),
